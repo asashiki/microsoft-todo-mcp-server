@@ -7,6 +7,7 @@ MCP server for Microsoft To Do. It manages task lists, tasks, and checklist item
 - 13 MCP tools for task lists, tasks, and checklist items
 - Stdio transport for local desktop MCP clients
 - Streamable HTTP transport for remote MCP clients
+- Optional OAuth password gate for remote MCP clients
 - Browser login for local machines
 - Device-code login for headless VPS or SSH environments
 - Zero Azure app registration by default; uses Microsoft's well-known Graph Command Line Tools client ID
@@ -125,6 +126,10 @@ CLI flags can also be set with environment variables.
 | `--allowed-host` | `MCP_ALLOWED_HOSTS` | localhost only | Allowed Host headers, comma-separated in env |
 | `--allowed-origin` | `MCP_ALLOWED_ORIGINS` | localhost only | Allowed browser Origins, comma-separated in env |
 | n/a | `AZURE_TENANT_ID` | `common` | Microsoft tenant ID, `common`, `organizations`, or `consumers` |
+| n/a | `PUBLIC_BASE_URL` | _(empty)_ | Public origin, required when `MCP_AUTH_PASSWORD` is set |
+| n/a | `MCP_OAUTH_BASE_PATH` | `/mcp/todo` | OAuth discovery and authorization path prefix |
+| n/a | `MCP_AUTH_PASSWORD` | _(empty)_ | Password gate for remote connectors. Leave empty to disable auth |
+| n/a | `MCP_AUTH_SERVICE_NAME` | `microsoft-todo-mcp-server` | Display name on the password authorization page |
 
 Example:
 
@@ -135,6 +140,37 @@ MCP_PORT=8000 \
 MCP_PATH=/mcp \
 MS_TODO_AUTH_MODE=device-code \
 uvx microsoft-todo-mcp-server
+```
+
+## OAuth Password Auth
+
+Set `MCP_AUTH_PASSWORD` to enable the same minimal OAuth Authorization Code password gate used by the other Asashiki MCP tools.
+
+When enabled:
+
+- unauthenticated MCP requests return `401`
+- the response includes `WWW-Authenticate: Bearer resource_metadata="..."`
+- clients can dynamically register with `/oauth/register`
+- the authorization page asks for the configured password
+- successful authorization returns a short-lived code and then a Bearer token
+
+For path-based deployments such as `https://api.asashiki.com/mcp/todo`, set:
+
+```bash
+PUBLIC_BASE_URL=https://api.asashiki.com
+MCP_OAUTH_BASE_PATH=/mcp/todo
+MCP_AUTH_PASSWORD=asashiki
+MCP_AUTH_SERVICE_NAME=microsoft-todo-mcp
+```
+
+The OAuth endpoints are mounted under the MCP path:
+
+```text
+https://api.asashiki.com/mcp/todo/.well-known/oauth-protected-resource
+https://api.asashiki.com/mcp/todo/.well-known/oauth-authorization-server
+https://api.asashiki.com/mcp/todo/oauth/register
+https://api.asashiki.com/mcp/todo/oauth/authorize
+https://api.asashiki.com/mcp/todo/oauth/token
 ```
 
 ## Deployment
@@ -179,6 +215,10 @@ Environment=MCP_HOST=127.0.0.1
 Environment=MCP_PORT=8000
 Environment=MCP_PATH=/mcp
 Environment=MS_TODO_AUTH_MODE=device-code
+Environment=PUBLIC_BASE_URL=https://api.asashiki.com
+Environment=MCP_OAUTH_BASE_PATH=/mcp/todo
+Environment=MCP_AUTH_PASSWORD=asashiki
+Environment=MCP_AUTH_SERVICE_NAME=microsoft-todo-mcp
 Environment=PATH=/home/todo-mcp/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
 ExecStart=/home/todo-mcp/.local/bin/uv run microsoft-todo-mcp-server
 Restart=on-failure

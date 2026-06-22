@@ -32,6 +32,8 @@ from msgraph.graph_service_client import GraphServiceClient
 from platformdirs import user_config_dir
 from pydantic import BaseModel, Field
 
+from microsoft_todo_mcp_server.oauth import auth_enabled, protect_app
+
 # Well-known Microsoft Graph Command Line Tools client ID (first-party, multi-tenant)
 GRAPH_CLIENT_ID = "14d82eec-204b-4c2f-b7e8-296a70dab67e"
 
@@ -663,6 +665,18 @@ def main() -> None:
         mcp.settings.transport_security.allowed_hosts = args.allowed_host
     if args.allowed_origin:
         mcp.settings.transport_security.allowed_origins = args.allowed_origin
+
+    if transport == "streamable-http" and auth_enabled():
+        import uvicorn
+
+        app = protect_app(mcp.streamable_http_app(), mcp.settings.streamable_http_path)
+        uvicorn.run(
+            app,
+            host=mcp.settings.host,
+            port=mcp.settings.port,
+            log_level=mcp.settings.log_level.lower(),
+        )
+        return
 
     mcp.run(transport=transport)  # type: ignore[arg-type]
 
