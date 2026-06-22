@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import logging
 import os
 import sys
 from pathlib import Path
@@ -39,6 +40,12 @@ GRAPH_SCOPES = [
 CONFIG_DIR = Path(user_config_dir("microsoft-todo-mcp-server"))
 AUTH_RECORD_PATH = CONFIG_DIR / "auth-record.json"
 AUTH_MODE = os.environ.get("MS_TODO_AUTH_MODE", "browser")
+
+
+def _configure_logging() -> None:
+    logging.getLogger("azure").setLevel(logging.WARNING)
+    logging.getLogger("azure.core.pipeline.policies.http_logging_policy").setLevel(logging.WARNING)
+    logging.getLogger("msal").setLevel(logging.WARNING)
 
 
 def _split_env_list(name: str) -> list[str] | None:
@@ -579,6 +586,7 @@ async def delete_checklist_item(list_id: str, task_id: str, checklist_item_id: s
 
 def main() -> None:
     global AUTH_MODE
+    _configure_logging()
 
     parser = argparse.ArgumentParser(description="Microsoft To Do MCP server")
     parser.add_argument(
