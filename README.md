@@ -1,54 +1,17 @@
 # microsoft-todo-mcp-server
 
-MCP server for Microsoft To Do — manage task lists, tasks, and checklist items via the Microsoft Graph API.
+MCP server for Microsoft To Do. It manages task lists, tasks, and checklist items through the Microsoft Graph To Do API.
 
 ## Features
 
-- **13 MCP tools** for full CRUD on task lists, tasks, and checklist items
-- **Zero-config authentication** — uses a well-known Microsoft client ID, no app registration needed
-- **Interactive browser login** — opens your browser on first run, then caches credentials
-- **Launch with uvx** — no installation required
+- 13 MCP tools for task lists, tasks, and checklist items
+- Stdio transport for local desktop MCP clients
+- Streamable HTTP transport for remote MCP clients
+- Browser login for local machines
+- Device-code login for headless VPS or SSH environments
+- Zero Azure app registration by default; uses Microsoft's well-known Graph Command Line Tools client ID
 
-## Quick Start
-
-### Claude Desktop / Copilot / any MCP client
-
-Add to your MCP client configuration:
-
-```json
-{
-  "mcpServers": {
-    "microsoft-todo": {
-      "command": "uvx",
-      "args": ["microsoft-todo-mcp-server"]
-    }
-  }
-}
-```
-
-On first launch, your browser will open for Microsoft sign-in. After that, credentials are cached and sign-in is automatic.
-
-### Optional: Specify a tenant
-
-If your organization requires a specific Azure AD tenant (e.g., due to conditional access policies), set the `AZURE_TENANT_ID` environment variable:
-
-```json
-{
-  "mcpServers": {
-    "microsoft-todo": {
-      "command": "uvx",
-      "args": ["microsoft-todo-mcp-server"],
-      "env": {
-        "AZURE_TENANT_ID": "your-tenant-id"
-      }
-    }
-  }
-}
-```
-
-By default, the server uses the `common` tenant which works with any Microsoft account (personal or work/school).
-
-## Available Tools
+## Tools
 
 ### Task Lists
 
@@ -63,13 +26,13 @@ By default, the server uses the `common` tenant which works with any Microsoft a
 
 | Tool | Description |
 |------|-------------|
-| `list_tasks` | List tasks in a list (optional status filter) |
-| `create_task` | Create a task with title, body, due date, importance |
-| `update_task` | Update any task fields |
+| `list_tasks` | List tasks in a list with pagination, filtering, and ordering |
+| `create_task` | Create a task with title, body, due date, and importance |
+| `update_task` | Update task fields |
 | `complete_task` | Mark a task as completed |
 | `delete_task` | Delete a task |
 
-### Checklist Items (Subtasks)
+### Checklist Items
 
 | Tool | Description |
 |------|-------------|
@@ -80,28 +43,280 @@ By default, the server uses the `common` tenant which works with any Microsoft a
 
 ## Authentication
 
-This server uses Microsoft's well-known "Graph Command Line Tools" client ID for authentication. No Azure AD app registration is required.
+The server requests these Microsoft Graph delegated permissions:
 
-On first run:
-1. Your browser opens to Microsoft's login page
-2. Sign in with your Microsoft account (personal or work/school)
-3. Consent to the requested permissions (Tasks.ReadWrite, User.Read)
-4. Credentials are cached locally for future use
+- `Tasks.ReadWrite`
+- `User.Read`
 
-Token cache is stored in your platform's config directory (e.g., `~/.config/microsoft-todo-mcp-server/` on Linux).
+The token cache is stored in the current OS user's config directory, for example:
+
+```text
+~/.config/microsoft-todo-mcp-server/
+```
+
+Important: authenticate as the same OS user that will run the MCP server. A systemd service running as `todo-mcp` will not see tokens cached under your normal SSH user.
+
+### Local Browser Login
+
+Use this on a desktop machine:
+
+```bash
+uvx microsoft-todo-mcp-server --login
+```
+
+Or start the stdio server directly; the first tool call will trigger browser login.
+
+### Headless Device-Code Login
+
+Use this on a VPS over SSH:
+
+```bash
+uvx microsoft-todo-mcp-server --auth-mode device-code --login
+```
+
+The command prints a Microsoft login URL and a code. Open the URL on your own computer, enter the code, and sign in. After that, the server can refresh tokens from the local cache.
+
+## Local Usage
+
+### Stdio
+
+Use stdio for local MCP clients such as Claude Desktop, Copilot, or other desktop clients.
+
+```json
+{
+  "mcpServers": {
+    "microsoft-todo": {
+      "command": "uvx",
+      "args": ["microsoft-todo-mcp-server"]
+    }
+  }
+}
+```
+
+### Streamable HTTP
+
+Run a local Streamable HTTP MCP endpoint:
+
+```bash
+uvx microsoft-todo-mcp-server \
+  --transport streamable-http \
+  --host 127.0.0.1 \
+  --port 8000 \
+  --path /mcp
+```
+
+Endpoint:
+
+```text
+http://127.0.0.1:8000/mcp
+```
+
+## Configuration
+
+CLI flags can also be set with environment variables.
+
+| CLI flag | Environment variable | Default | Description |
+|----------|----------------------|---------|-------------|
+| `--transport` | `MCP_TRANSPORT` | `stdio` | `stdio`, `sse`, or `streamable-http` |
+| `--host` | `MCP_HOST` | `127.0.0.1` | HTTP bind address |
+| `--port` | `MCP_PORT` | `8000` | HTTP bind port |
+| `--path` | `MCP_PATH` | `/mcp` | Streamable HTTP endpoint path |
+| `--auth-mode` | `MS_TODO_AUTH_MODE` | `browser` | `browser` or `device-code` |
+| `--allowed-host` | `MCP_ALLOWED_HOSTS` | localhost only | Allowed Host headers, comma-separated in env |
+| `--allowed-origin` | `MCP_ALLOWED_ORIGINS` | localhost only | Allowed browser Origins, comma-separated in env |
+| n/a | `AZURE_TENANT_ID` | `common` | Microsoft tenant ID, `common`, `organizations`, or `consumers` |
+
+Example:
+
+```bash
+MCP_TRANSPORT=streamable-http \
+MCP_HOST=127.0.0.1 \
+MCP_PORT=8000 \
+MCP_PATH=/mcp \
+MS_TODO_AUTH_MODE=device-code \
+uvx microsoft-todo-mcp-server
+```
+
+## Deployment
+
+Do not expose this server directly to the public internet without authentication. It uses cached Microsoft Graph credentials and can read or modify your Microsoft To Do data.
+
+Recommended patterns:
+
+- Bind the MCP server to `127.0.0.1` and publish it through Cloudflare Tunnel, Tailscale, or another private tunnel.
+- If you bind to `0.0.0.0`, put it behind HTTPS, authentication, and ideally an IP allowlist.
+- Set `--allowed-host` to the external hostname used by your MCP client.
+
+### VPS With systemd
+
+This example installs the server from GitHub and runs it on `127.0.0.1:8000`.
+
+```bash
+sudo useradd --system --create-home --shell /bin/bash todo-mcp
+sudo -iu todo-mcp bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+git clone https://github.com/asashiki/microsoft-todo-mcp-server.git
+cd microsoft-todo-mcp-server
+uv sync
+uv run microsoft-todo-mcp-server --auth-mode device-code --login
+exit
+```
+
+Create `/etc/systemd/system/microsoft-todo-mcp.service`:
+
+```ini
+[Unit]
+Description=Microsoft To Do MCP Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=todo-mcp
+WorkingDirectory=/home/todo-mcp/microsoft-todo-mcp-server
+Environment=MCP_TRANSPORT=streamable-http
+Environment=MCP_HOST=127.0.0.1
+Environment=MCP_PORT=8000
+Environment=MCP_PATH=/mcp
+Environment=MS_TODO_AUTH_MODE=device-code
+Environment=PATH=/home/todo-mcp/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
+ExecStart=/home/todo-mcp/.local/bin/uv run microsoft-todo-mcp-server
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Start it:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now microsoft-todo-mcp
+sudo systemctl status microsoft-todo-mcp
+```
+
+Local endpoint on the VPS:
+
+```text
+http://127.0.0.1:8000/mcp
+```
+
+If `uv` is not at `/home/todo-mcp/.local/bin/uv`, run this and update `ExecStart`:
+
+```bash
+sudo -iu todo-mcp which uv
+```
+
+### Cloudflare Tunnel
+
+Cloudflare Tunnel is the easiest way to expose the server without opening a public VPS port.
+
+Run the MCP server bound to localhost, either manually or with the systemd service above:
+
+```bash
+uv run microsoft-todo-mcp-server \
+  --transport streamable-http \
+  --host 127.0.0.1 \
+  --port 8000 \
+  --path /mcp \
+  --allowed-host todo-mcp.example.com
+```
+
+Create a tunnel:
+
+```bash
+sudo cloudflared tunnel login
+sudo cloudflared tunnel create microsoft-todo-mcp
+sudo cloudflared tunnel route dns microsoft-todo-mcp todo-mcp.example.com
+```
+
+Create `/etc/cloudflared/config.yml`:
+
+```yaml
+tunnel: microsoft-todo-mcp
+credentials-file: /root/.cloudflared/<tunnel-id>.json
+
+ingress:
+  - hostname: todo-mcp.example.com
+    service: http://127.0.0.1:8000
+  - service: http_status:404
+```
+
+Install and start the tunnel:
+
+```bash
+sudo cloudflared service install
+sudo systemctl enable --now cloudflared
+sudo systemctl status cloudflared
+```
+
+Remote MCP endpoint:
+
+```text
+https://todo-mcp.example.com/mcp
+```
+
+If you enable Cloudflare Access, configure your MCP client to send either a user session or service-token headers:
+
+```text
+CF-Access-Client-Id: <client-id>
+CF-Access-Client-Secret: <client-secret>
+```
+
+The exact header configuration depends on your MCP client.
+
+### VPS Reverse Proxy
+
+If you use Nginx or Caddy instead of Cloudflare Tunnel, keep the MCP server on localhost and proxy HTTPS traffic to it.
+
+Example Nginx server:
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name todo-mcp.example.com;
+
+    ssl_certificate /etc/letsencrypt/live/todo-mcp.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/todo-mcp.example.com/privkey.pem;
+
+    location /mcp {
+        proxy_pass http://127.0.0.1:8000/mcp;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_buffering off;
+
+        # Add auth here: basic auth, mTLS, IP allowlist, VPN, or external auth.
+        # Do not leave this endpoint public.
+    }
+}
+```
+
+Start the MCP server with the external host allowed:
+
+```bash
+uv run microsoft-todo-mcp-server \
+  --transport streamable-http \
+  --host 127.0.0.1 \
+  --port 8000 \
+  --path /mcp \
+  --allowed-host todo-mcp.example.com
+```
 
 ## Development
 
 ```bash
-# Clone the repository
-git clone https://github.com/vexxhost/microsoft-todo-mcp-server.git
+git clone https://github.com/asashiki/microsoft-todo-mcp-server.git
 cd microsoft-todo-mcp-server
-
-# Install dependencies
 uv sync
 
-# Run the server locally
+# Run stdio
 uv run microsoft-todo-mcp-server
+
+# Run Streamable HTTP
+uv run microsoft-todo-mcp-server --transport streamable-http --host 127.0.0.1 --port 8000
 
 # Lint
 uv run ruff check src/

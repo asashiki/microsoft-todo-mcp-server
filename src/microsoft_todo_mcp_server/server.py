@@ -1,11 +1,14 @@
 """Microsoft To Do MCP Server — manage task lists, tasks, and checklist items via Graph API."""
 
+import argparse
 import asyncio
 import os
+import sys
 from pathlib import Path
 
 from azure.identity import (
     AuthenticationRecord,
+    DeviceCodeCredential,
     InteractiveBrowserCredential,
     TokenCachePersistenceOptions,
 )
@@ -35,6 +38,14 @@ GRAPH_SCOPES = [
 
 CONFIG_DIR = Path(user_config_dir("microsoft-todo-mcp-server"))
 AUTH_RECORD_PATH = CONFIG_DIR / "auth-record.json"
+AUTH_MODE = os.environ.get("MS_TODO_AUTH_MODE", "browser")
+
+
+def _split_env_list(name: str) -> list[str] | None:
+    value = os.environ.get(name)
+    if not value:
+        return None
+    return [item.strip() for item in value.split(",") if item.strip()]
 
 
 def _load_auth_record() -> AuthenticationRecord | None:
@@ -61,17 +72,27 @@ async def get_client() -> GraphServiceClient:
     tenant_id = os.environ.get("AZURE_TENANT_ID", "common")
 
     auth_record = _load_auth_record()
-
-    credential = InteractiveBrowserCredential(
-        tenant_id=tenant_id,
-        client_id=GRAPH_CLIENT_ID,
-        redirect_uri="http://localhost:8400",
-        authentication_record=auth_record,
-        cache_persistence_options=TokenCachePersistenceOptions(
-            name="microsoft-todo-mcp-server",
-            allow_unencrypted_storage=True,
-        ),
+    cache_persistence_options = TokenCachePersistenceOptions(
+        name="microsoft-todo-mcp-server",
+        allow_unencrypted_storage=True,
     )
+
+    if AUTH_MODE == "device-code":
+        credential = DeviceCodeCredential(
+            tenant_id=tenant_id,
+            client_id=GRAPH_CLIENT_ID,
+            authentication_record=auth_record,
+            cache_persistence_options=cache_persistence_options,
+            prompt_callback=_print_device_code_prompt,
+        )
+    else:
+        credential = InteractiveBrowserCredential(
+            tenant_id=tenant_id,
+            client_id=GRAPH_CLIENT_ID,
+            redirect_uri="http://localhost:8400",
+            authentication_record=auth_record,
+            cache_persistence_options=cache_persistence_options,
+        )
 
     if auth_record is None:
         new_record = await asyncio.to_thread(credential.authenticate, scopes=GRAPH_SCOPES)
@@ -79,6 +100,14 @@ async def get_client() -> GraphServiceClient:
 
     _client = GraphServiceClient(credentials=credential, scopes=GRAPH_SCOPES)
     return _client
+
+
+def _print_device_code_prompt(verification_uri: str, user_code: str, expires_on: object) -> None:
+    print(
+        f"Open {verification_uri} and enter code {user_code}. Code expires at {expires_on}.",
+        file=sys.stderr,
+        flush=True,
+    )
 
 
 # --- Pydantic result models ---
@@ -549,7 +578,75 @@ async def delete_checklist_item(list_id: str, task_id: str, checklist_item_id: s
 
 
 def main() -> None:
-    mcp.run(transport="stdio")
+    global AUTH_MODE
+
+    parser = argparse.ArgumentParser(description="Microsoft To Do MCP server")
+    parser.add_argument(
+        "--transport",
+        choices=["stdio", "sse", "streamable-http"],
+        default=os.environ.get("MCP_TRANSPORT", "stdio"),
+        help="MCP transport to use. Defaults to stdio.",
+    )
+    parser.add_argument(
+        "--host",
+        default=os.environ.get("MCP_HOST", mcp.settings.host),
+        help="Host to bind for HTTP transports.",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=int(os.environ.get("MCP_PORT", mcp.settings.port)),
+        help="Port to bind for HTTP transports.",
+    )
+    parser.add_argument(
+        "--path",
+        default=os.environ.get("MCP_PATH", mcp.settings.streamable_http_path),
+        help="Path for the streamable HTTP endpoint.",
+    )
+    parser.add_argument(
+        "--auth-mode",
+        choices=["browser", "device-code"],
+        default=AUTH_MODE,
+        help="Authentication flow to use for first login. Use device-code on headless servers.",
+    )
+    parser.add_argument(
+        "--login",
+        action="store_true",
+        help="Authenticate, cache credentials, and exit without starting the MCP server.",
+    )
+    parser.add_argument(
+        "--allowed-host",
+        action="append",
+        default=_split_env_list("MCP_ALLOWED_HOSTS"),
+        help="Allowed HTTP Host header for DNS rebinding protection. Can be used multiple times.",
+    )
+    parser.add_argument(
+        "--allowed-origin",
+        action="append",
+        default=_split_env_list("MCP_ALLOWED_ORIGINS"),
+        help="Allowed HTTP Origin for DNS rebinding protection. Can be used multiple times.",
+    )
+    args = parser.parse_args()
+    AUTH_MODE = args.auth_mode
+
+    if args.login:
+        asyncio.run(get_client())
+        print(f"Authentication cache is ready in {CONFIG_DIR}.", file=sys.stderr)
+        return
+
+    transport = args.transport
+    if transport not in {"stdio", "sse", "streamable-http"}:
+        raise ValueError(f"Unsupported transport: {transport}")
+
+    mcp.settings.host = args.host
+    mcp.settings.port = args.port
+    mcp.settings.streamable_http_path = args.path
+    if args.allowed_host:
+        mcp.settings.transport_security.allowed_hosts = args.allowed_host
+    if args.allowed_origin:
+        mcp.settings.transport_security.allowed_origins = args.allowed_origin
+
+    mcp.run(transport=transport)  # type: ignore[arg-type]
 
 
 if __name__ == "__main__":
