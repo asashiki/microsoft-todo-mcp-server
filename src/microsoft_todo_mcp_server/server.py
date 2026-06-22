@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import json
 import logging
 import os
 import sys
@@ -14,6 +15,7 @@ from azure.identity import (
     TokenCachePersistenceOptions,
 )
 from kiota_abstractions.base_request_configuration import RequestConfiguration
+from kiota_authentication_azure.azure_identity_authentication_provider import AzureIdentityAuthenticationProvider
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from msgraph.generated.models.body_type import BodyType
@@ -25,6 +27,7 @@ from msgraph.generated.models.task_status import TaskStatus
 from msgraph.generated.models.todo_task import TodoTask
 from msgraph.generated.models.todo_task_list import TodoTaskList
 from msgraph.generated.users.item.todo.lists.item.tasks.tasks_request_builder import TasksRequestBuilder
+from msgraph.graph_request_adapter import GraphRequestAdapter
 from msgraph.graph_service_client import GraphServiceClient
 from platformdirs import user_config_dir
 from pydantic import BaseModel, Field
@@ -40,6 +43,7 @@ GRAPH_SCOPES = [
 CONFIG_DIR = Path(user_config_dir("microsoft-todo-mcp-server"))
 AUTH_RECORD_PATH = CONFIG_DIR / "auth-record.json"
 AUTH_MODE = os.environ.get("MS_TODO_AUTH_MODE", "browser")
+AUTH_ALLOW_PROMPT = True
 
 
 def _configure_logging() -> None:
@@ -55,10 +59,12 @@ def _split_env_list(name: str) -> list[str] | None:
     return [item.strip() for item in value.split(",") if item.strip()]
 
 
-def _load_auth_record() -> AuthenticationRecord | None:
+def _load_auth_record(tenant_id: str) -> AuthenticationRecord | None:
     try:
-        data = AUTH_RECORD_PATH.read_text()
-        return AuthenticationRecord.deserialize(data)
+        data = json.loads(AUTH_RECORD_PATH.read_text())
+        if tenant_id in {"common", "organizations", "consumers"}:
+            data["tenantId"] = tenant_id
+        return AuthenticationRecord.deserialize(json.dumps(data))
     except (FileNotFoundError, ValueError):
         return None
 
@@ -78,7 +84,7 @@ async def get_client() -> GraphServiceClient:
 
     tenant_id = os.environ.get("AZURE_TENANT_ID", "common")
 
-    auth_record = _load_auth_record()
+    auth_record = _load_auth_record(tenant_id)
     cache_persistence_options = TokenCachePersistenceOptions(
         name="microsoft-todo-mcp-server",
         allow_unencrypted_storage=True,
@@ -91,6 +97,7 @@ async def get_client() -> GraphServiceClient:
             authentication_record=auth_record,
             cache_persistence_options=cache_persistence_options,
             prompt_callback=_print_device_code_prompt,
+            disable_automatic_authentication=not AUTH_ALLOW_PROMPT,
         )
     else:
         credential = InteractiveBrowserCredential(
@@ -99,13 +106,15 @@ async def get_client() -> GraphServiceClient:
             redirect_uri="http://localhost:8400",
             authentication_record=auth_record,
             cache_persistence_options=cache_persistence_options,
+            disable_automatic_authentication=not AUTH_ALLOW_PROMPT,
         )
 
     if auth_record is None:
         new_record = await asyncio.to_thread(credential.authenticate, scopes=GRAPH_SCOPES)
         _save_auth_record(new_record)
 
-    _client = GraphServiceClient(credentials=credential, scopes=GRAPH_SCOPES)
+    auth_provider = AzureIdentityAuthenticationProvider(credential, scopes=GRAPH_SCOPES, is_cae_enabled=False)
+    _client = GraphServiceClient(request_adapter=GraphRequestAdapter(auth_provider))
     return _client
 
 
@@ -585,7 +594,7 @@ async def delete_checklist_item(list_id: str, task_id: str, checklist_item_id: s
 
 
 def main() -> None:
-    global AUTH_MODE
+    global AUTH_ALLOW_PROMPT, AUTH_MODE
     _configure_logging()
 
     parser = argparse.ArgumentParser(description="Microsoft To Do MCP server")
@@ -636,6 +645,7 @@ def main() -> None:
     )
     args = parser.parse_args()
     AUTH_MODE = args.auth_mode
+    AUTH_ALLOW_PROMPT = args.login or args.transport == "stdio"
 
     if args.login:
         asyncio.run(get_client())
