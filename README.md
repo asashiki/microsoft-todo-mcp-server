@@ -1,6 +1,10 @@
 # microsoft-todo-mcp-server
 
-MCP server for Microsoft To Do. It manages task lists, tasks, and checklist items through the Microsoft Graph To Do API.
+**Use Microsoft To Do from any MCP client—without creating your own Azure app registration.**
+
+Create, update, complete, and organize task lists, tasks, and checklist items through the Microsoft Graph To Do API.
+
+![An AI request creates a task in Microsoft To Do through the MCP server](.github/assets/overview.svg)
 
 ## Features
 
@@ -11,6 +15,29 @@ MCP server for Microsoft To Do. It manages task lists, tasks, and checklist item
 - Browser login for local machines
 - Device-code login for headless VPS or SSH environments
 - Zero Azure app registration by default; uses Microsoft's well-known Graph Command Line Tools client ID
+
+## Quick start
+
+Sign in once:
+
+```bash
+uvx microsoft-todo-mcp-server --login
+```
+
+Then add the local MCP server to your client:
+
+```json
+{
+  "mcpServers": {
+    "microsoft-todo": {
+      "command": "uvx",
+      "args": ["microsoft-todo-mcp-server"]
+    }
+  }
+}
+```
+
+Using a headless VPS or a remote MCP URL? Continue with [Authentication](#authentication) and [Streamable HTTP](#streamable-http).
 
 ## Tools
 
@@ -77,22 +104,7 @@ uvx microsoft-todo-mcp-server --auth-mode device-code --login
 
 The command prints a Microsoft login URL and a code. Open the URL on your own computer, enter the code, and sign in. After that, the server can refresh tokens from the local cache.
 
-## Local Usage
-
-### Stdio
-
-Use stdio for local MCP clients such as Claude Desktop, Copilot, or other desktop clients.
-
-```json
-{
-  "mcpServers": {
-    "microsoft-todo": {
-      "command": "uvx",
-      "args": ["microsoft-todo-mcp-server"]
-    }
-  }
-}
-```
+## Transport options
 
 ### Streamable HTTP
 
@@ -159,7 +171,7 @@ For path-based deployments such as `https://api.asashiki.com/mcp/todo`, set:
 ```bash
 PUBLIC_BASE_URL=https://api.asashiki.com
 MCP_OAUTH_BASE_PATH=/mcp/todo
-MCP_AUTH_PASSWORD=asashiki
+MCP_AUTH_PASSWORD=replace-with-a-long-random-password
 MCP_AUTH_SERVICE_NAME=microsoft-todo-mcp
 ```
 
@@ -217,7 +229,7 @@ Environment=MCP_PATH=/mcp
 Environment=MS_TODO_AUTH_MODE=device-code
 Environment=PUBLIC_BASE_URL=https://api.asashiki.com
 Environment=MCP_OAUTH_BASE_PATH=/mcp/todo
-Environment=MCP_AUTH_PASSWORD=asashiki
+Environment=MCP_AUTH_PASSWORD=replace-with-a-long-random-password
 Environment=MCP_AUTH_SERVICE_NAME=microsoft-todo-mcp
 Environment=PATH=/home/todo-mcp/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
 ExecStart=/home/todo-mcp/.local/bin/uv run microsoft-todo-mcp-server
